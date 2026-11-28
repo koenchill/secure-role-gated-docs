@@ -34,6 +34,90 @@ internet, so the same question always gives the same answer.
 
 Example: asking "holiday" as a guest returns one document; as staff it returns two.
 
+## Architecture
+
+### The big picture
+
+The web page never touches documents directly. It only talks to the backend, and the backend is
+the one place where the rules are enforced.
+
+```mermaid
+flowchart LR
+    U([Person]) --> F
+
+    subgraph Browser
+        F["Frontend page<br/>sign-in, ask form, results"]
+    end
+
+    F -- "HTTP + JSON<br/>(the contract)" --> A
+
+    subgraph Backend["Backend (FastAPI)"]
+        A["API layer<br/>main.py"]
+        AU["Sign-in check<br/>auth.py"]
+        P["Rules<br/>policy.py<br/>roles, redaction, blocked phrases"]
+        S["Document store<br/>store.py<br/>search and excerpts"]
+        L["Audit writer<br/>audit.py"]
+        A --> AU
+        A --> P
+        A --> S
+        A --> L
+    end
+
+    S -. "read once at startup" .-> D[("data/docs.json<br/>4 sample documents")]
+    L -- "one line per request" --> G[("logs/audit.jsonl")]
+```
+
+| Part | Job | Why it is separate |
+| --- | --- | --- |
+| **Frontend** | Shows the sign-in screen and the ask form, displays answers and error messages. | It is only a display. It decides nothing about who may see what. |
+| **API layer** | Receives requests, runs the steps in order, sends back the reply. | One place that defines the contract. |
+| **Sign-in check** | Confirms the access token and finds the highest role it allows. | Easy to swap for a real login system later. |
+| **Rules** | Role levels, hiding secrets, blocked phrases. | The business rules live here, not scattered around. |
+| **Document store** | Loads and checks documents at startup, hides secrets once, then searches. | Raw secrets are never kept in memory for searching. |
+| **Audit writer** | Adds one line per request to the log. | Logging problems are handled in one place. |
+
+### What happens when someone asks a question
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Page as Frontend
+    participant API as Backend API
+    participant Rules as Rules and Store
+    participant Log as Audit log
+
+    User->>Page: Sign in with token
+    Page->>API: GET /me (token)
+    API-->>Page: name and highest role allowed
+    Note over Page: Only roles up to that level are offered
+
+    User->>Page: Pick a role, type a question
+    Page->>API: POST /ask (token, role, question)
+    API->>API: Check size, check token (401 if bad)
+    API->>API: Check input (422 if bad), check role is allowed (403 if too high)
+    API->>Rules: Blank or blocked phrase? (400 if so)
+    API->>Rules: Search only documents this role may see
+    Rules-->>API: Up to two redacted excerpts
+    API->>Log: Write one audit line
+    alt Log written
+        API-->>Page: 200 with answer and cited documents
+    else Log failed
+        API-->>Page: 503 with no content
+    end
+    Page-->>User: Show answer, citations and request ID
+```
+
+Every step can stop the request early with a plain error, and nothing after that step runs. The
+audit line is written before the answer is sent, so an answer is never given without a record.
+
+### When the service starts
+
+1. Read `data/docs.json` and check every document (required fields, unique IDs, valid roles).
+2. Hide secrets in every title and body, then build the search index from the cleaned text.
+3. Read the sign-in settings and check them.
+
+If any check fails, the service refuses to start instead of running with bad data.
+
 ## The frontend (`frontend/`)
 
 A simple web page. If the server has sign-in turned on, you first see a sign-in screen where you
