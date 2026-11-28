@@ -14,7 +14,7 @@ from .policy import is_blocked, query_terms
 from .schemas import AskRequest, AskResponse, ErrorResponse, Excerpt, ValidationErrorResponse
 from .store import DocStore
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
 NO_MATCH = "No matching documents found."
 BAD_REQUEST = "Request cannot be processed."
 UNAVAILABLE = "Service temporarily unavailable."
@@ -39,9 +39,11 @@ def create_app(
     enable_docs: bool | None = None,
 ) -> FastAPI:
     """Build the app. Env fallbacks: DOCS_PATH, AUDIT_PATH, DISABLE_DOCS=1."""
-    docs_path = Path(docs_path or os.environ.get("DOCS_PATH") or REPO_ROOT / "data" / "docs.json")
+    docs_path = Path(
+        docs_path or os.environ.get("DOCS_PATH") or BACKEND_ROOT / "data" / "docs.json"
+    )
     audit_path = Path(
-        audit_path or os.environ.get("AUDIT_PATH") or REPO_ROOT / "logs" / "audit.jsonl"
+        audit_path or os.environ.get("AUDIT_PATH") or BACKEND_ROOT / "logs" / "audit.jsonl"
     )
     if enable_docs is None:
         enable_docs = not _flag("DISABLE_DOCS")

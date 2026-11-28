@@ -15,7 +15,16 @@ Client ──HTTP/JSON──▶ API layer (main.py)
                           ├─▶ Policy layer (policy.py): blocked phrases, redaction, role rank
                           ├─▶ Store layer  (store.py):  validated docs, search, excerpts
                           └─▶ Audit        (audit.py):  one JSON line per handled /ask
-Data: data/docs.json (validated at startup)   Log: logs/audit.jsonl (created on first write)
+Data: backend/data/docs.json (validated at startup)
+Log:  backend/logs/audit.jsonl (created on first write)
+```
+
+## Repository layout
+
+```
+backend/    FastAPI service: src/app, tests/, data/, pyproject.toml
+frontend/   Thin client (not built yet; see frontend/README.md)
+.github/    CI (runs in backend/) and Dependabot
 ```
 
 `create_app(docs_path, audit_path)` injects paths, so tests and local runs stay isolated.
@@ -26,20 +35,21 @@ Bad document data makes `create_app` raise, so the service refuses to start.
 Requires Python 3.11+.
 
 ```bash
+cd backend
 python -m venv .venv
 # Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
 pip install -e ".[dev]"
 uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-Open <http://127.0.0.1:8000/docs> for Swagger UI. Run from the repo root.
+Open <http://127.0.0.1:8000/docs> for Swagger UI. All backend commands run from `backend/`.
 
 Configuration (environment variables):
 
 | Variable | Purpose |
 | --- | --- |
-| `DOCS_PATH` | Documents file. Defaults to `data/docs.json` in the repo; **required** if installed non-editably. |
-| `AUDIT_PATH` | Audit log file. Defaults to `logs/audit.jsonl`. |
+| `DOCS_PATH` | Documents file. Defaults to `backend/data/docs.json`; **required** if installed non-editably. |
+| `AUDIT_PATH` | Audit log file. Defaults to `backend/logs/audit.jsonl`. |
 | `DISABLE_DOCS=1` | Turn off Swagger UI, ReDoc and `/openapi.json`. |
 
 `GET /ready` returns `200 {"status": "ready"}` when the audit location is writable
@@ -48,6 +58,7 @@ Configuration (environment variables):
 ## Test and lint
 
 ```bash
+cd backend
 pytest
 ruff check .
 ruff format --check .
@@ -106,7 +117,7 @@ Get-Content logs\audit.jsonl
 
 ## Contributing
 
-1. Fork, branch, `pip install -e ".[dev]"`.
+1. Fork, branch, then `cd backend` and `pip install -e ".[dev]"`.
 2. Keep changes deterministic (no network or model calls) and add tests in `tests/`.
 3. Run `ruff check .`, `ruff format .` and `pytest` before opening a PR; CI runs the same.
 
