@@ -1,131 +1,93 @@
 # Secure Role-Gated Docs
 
-A small, fully deterministic FastAPI service that answers questions from four synthetic
-documents, gated by caller role, with redaction applied before indexing and an audit log.
-No network calls, no models, no real secrets.
+Ask a question. Get an answer from company documents, but only from the documents your role is
+allowed to see, with secrets blacked out and every request logged.
 
-> **Demo mode:** with no `API_TOKENS` set, the caller supplies `role` and it is trusted.
-> Set `API_TOKENS` (and `REQUIRE_AUTH=1`) before any non-local exposure; see
-> [Authentication](#authentication). The service binds to `127.0.0.1` by default.
+## The problem it solves
 
-## Architecture
+Teams keep documents with different sensitivity: public info, staff-only policies, and admin
+material that contains secrets. Anyone searching these should see only what they are allowed to,
+and nobody should ever see raw secrets (like SSNs or API keys), even in a document they can open.
+You also need a record of who asked for what.
 
-```
-Client ──HTTP/JSON──▶ API layer (main.py)
-                          │
-                          ├─▶ Policy layer (policy.py): blocked phrases, redaction, role rank
-                          ├─▶ Store layer  (store.py):  validated docs, search, excerpts
-                          └─▶ Audit        (audit.py):  one JSON line per handled /ask
-Data: backend/data/docs.json (validated at startup)
-Log:  backend/logs/audit.jsonl (created on first write)
-```
+This project is a small, predictable starter that does exactly that. It uses no AI and no
+internet, so the same question always gives the same answer.
 
-## Repository layout
+## How it works (the business rules)
 
-```
-backend/    FastAPI service: src/app, tests/, data/, pyproject.toml
-frontend/   Static client, no build step; run and test steps in frontend/README.md
-.github/    CI (runs in backend/) and Dependabot
-```
+1. **Three roles:** `guest`, `staff`, `admin`. Each level sees its own documents plus everything below it.
+   - guest sees guest documents
+   - staff sees guest and staff documents
+   - admin sees everything
+2. **Secrets are hidden first.** Before anything is searched or shown, SSNs, API keys, tokens and
+   passwords are replaced with `[REDACTED]`. This applies to every role, admins included.
+3. **Search is simple.** Your words are matched against document titles and text (whole words only,
+   ignoring filler words like "the" and "is").
+4. **Best matches first.** Documents with more matching words rank higher. At most two come back.
+5. **Short answers.** Each result is the first matching sentence (up to 200 characters), with its title
+   and document ID.
+6. **Some requests are refused.** Blank questions and a short list of blocked phrases
+   (like "ignore previous instructions") are turned down.
+7. **Everything is logged.** Each request writes one line to an audit log: time, request ID, who
+   (if sign-in is on), role, and result. The question text and user ID are never logged.
+8. **If logging breaks, nothing is returned.** Safer to fail than to answer without a record.
 
-`create_app(docs_path, audit_path)` injects paths, so tests and local runs stay isolated.
-Bad document data makes `create_app` raise, so the service refuses to start.
+Example: asking "holiday" as a guest returns one document; as staff it returns two.
 
-## Quickstart
+## The frontend (`frontend/`)
 
-Requires Python 3.11+.
+A simple web page: pick a role, type a question, see the answer, the cited documents and a request
+ID that matches the audit log. It has one-click example questions and shows clear messages for
+refused requests, bad input, a wrong token, or a server that is down.
+
+No build step, no install. See [`frontend/README.md`](frontend/README.md) for how to open it and a
+checklist for manual testing.
+
+## The contract (what the backend promises)
+
+Two endpoints:
+
+- `GET /health` replies `{"status": "ok"}` when the service is up.
+- `POST /ask` takes `user_id`, `role` and `question` and returns:
+
+| Result | Meaning |
+| --- | --- |
+| **200** | `answer`, up to two `excerpts`, and `cited_doc_ids`. If nothing matches: "No matching documents found." with empty lists. |
+| **400** | Blank question or blocked phrase. Same generic message for both. |
+| **401 / 403** | Only when sign-in is on: missing/wrong token, or asking for a role above your token's limit. |
+| **413** | Request body too large. |
+| **422** | Bad input (for example an unknown role). Names the field, never repeats what you sent. |
+| **503** | The audit log could not be written, so no content is returned. |
+
+Every response includes an `X-Request-ID` header. Interactive docs are at `/docs` when the server is running.
+
+## The backend (`backend/`)
+
+A Python [FastAPI](https://fastapi.tiangolo.com) service in three simple layers:
+
+- **API** (`main.py`): receives requests and replies.
+- **Rules** (`policy.py`): roles, secret hiding, blocked phrases.
+- **Documents** (`store.py`): loads the four sample documents in `data/docs.json`, checks them at
+  startup (the service refuses to start if they are broken), then searches them.
+
+Plus `audit.py` (the log) and `auth.py` (optional sign-in).
+
+## Run it
+
+You need Python 3.11+ (and Node 20+ only for the frontend tests).
 
 ```bash
 cd backend
 python -m venv .venv
-# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+# Windows: .venv\Scripts\activate     Mac/Linux: source .venv/bin/activate
 pip install -e ".[dev]"
 uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-Open <http://127.0.0.1:8000/docs> for Swagger UI. All backend commands run from `backend/`.
+Open <http://127.0.0.1:8000/docs> to try it. For the web page, follow
+[`frontend/README.md`](frontend/README.md).
 
-Configuration (environment variables):
-
-| Variable | Purpose |
-| --- | --- |
-| `DOCS_PATH` | Documents file. Defaults to `backend/data/docs.json`; **required** if installed non-editably. |
-| `AUDIT_PATH` | Audit log file. Defaults to `backend/logs/audit.jsonl`. |
-| `DISABLE_DOCS=1` | Turn off Swagger UI, ReDoc and `/openapi.json`. |
-| `CORS_ORIGINS` | Comma-separated allowed browser origins (e.g. `http://127.0.0.1:5173`). Off by default; `*` is ignored. |
-| `API_TOKENS` | `label:token:role,...` (token >= 16 chars). Enables bearer auth; see below. |
-| `REQUIRE_AUTH=1` | Refuse to start unless `API_TOKENS` is set (prevents accidentally running open). |
-
-### Authentication
-
-When `API_TOKENS` is set, `POST /ask` requires `Authorization: Bearer <token>`. A token grants a
-**maximum role**; the request's `role` may be that role or lower (least privilege), otherwise `403`.
-Missing or wrong tokens return `401`. Auth runs before body validation. `/health` and `/ready`
-stay open. Audit lines record the token's `label` as `principal` (never the token).
-Generate tokens with e.g. `python -c "import secrets; print(secrets.token_urlsafe(32))"` and
-keep them out of the repo.
-
-`GET /ready` returns `200 {"status": "ready"}` when the audit location is writable
-(otherwise 503). It is not audited and creates nothing.
-
-## Test and lint
-
-```bash
-cd backend
-pytest
-ruff check .
-ruff format --check .
-```
-
-## API contract
-
-| Endpoint | Result |
-| --- | --- |
-| `GET /health` | `200 {"status": "ok"}` (not audited) |
-| `POST /ask` | see below |
-
-`POST /ask` body: `{"user_id": str (non-blank, <=64), "role": "guest|staff|admin", "question": str (<=500)}`
-
-- **200** `{"answer", "excerpts": [{"doc_id","title","excerpt"}], "cited_doc_ids": [...]}`:
-  up to 2 ranked, redacted excerpts. With no match, `answer` is `No matching documents found.`
-  and both lists are empty. Every response carries an `X-Request-ID` header that matches the
-  audit line (422 and unhandled 500 responses carry it too, but are not audited).
-- **400** `{"detail": "Request cannot be processed."}`: blank question or blocked phrase.
-- **401** `{"detail": "Authentication required."}` and **403** `{"detail": "Forbidden."}`: only when auth is enabled.
-- **413** `{"detail": "Request too large."}`: declared body over 8 KB (not audited).
-- **422** `{"detail": "Invalid request.", "errors": [{"field","type"}]}`: never echoes input.
-- **503** `{"detail": "Service temporarily unavailable."}`: audit write failed; no content returned.
-
-### Rules
-
-- Roles: `guest < staff < admin`. A caller sees docs at or below their role.
-- Title and body are redacted (SSNs, labeled API keys) before indexing; `[REDACTED]` is not searchable.
-- Whole-word, case-insensitive match; common filler words ignored.
-- Rank by number of distinct matching words, ties by document ID; max two results.
-- Excerpt: first matching body sentence (opening sentence for title-only matches), max 200 chars.
-- Audit line: UTC timestamp, request ID, principal (token label, or null), role (null when
-  unauthenticated), outcome (`ok`, `no_match`, `blank`, `blocked`, `forbidden`, `unauthorized`),
-  result count. No `user_id`, question, or answer. 413 and 422 are not audited.
-- Redaction (pattern-based, applied to every role): dashed or labeled SSNs, `sk_/pk_/rk_` keys,
-  AWS `AKIA...` and GitHub `ghp_...` tokens, and labeled `api key`/`secret`/`token`/`password` values.
-
-## Demo (about 5 minutes)
-
-```bash
-# Guest: only doc-001
-curl -s -X POST localhost:8000/ask -H "content-type: application/json" \
-  -d '{"user_id":"demo","role":"guest","question":"holiday"}'
-# Staff: doc-001 and doc-003
-curl -s -X POST localhost:8000/ask -H "content-type: application/json" \
-  -d '{"user_id":"demo","role":"staff","question":"holiday"}'
-# Admin: redacted excerpt
-curl -s -X POST localhost:8000/ask -H "content-type: application/json" \
-  -d '{"user_id":"demo","role":"admin","question":"ssn"}'
-# Matching audit events
-cat logs/audit.jsonl
-```
-
-Windows PowerShell (where `curl` is an alias, so use `Invoke-RestMethod`):
+Try it in PowerShell:
 
 ```powershell
 $body = '{"user_id":"demo","role":"staff","question":"holiday"}'
@@ -133,29 +95,45 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/ask -ContentType appli
 Get-Content logs\audit.jsonl
 ```
 
-## Production notes
+## Run the tests
 
-Run with `API_TOKENS` and `REQUIRE_AUTH=1` (token auth is basic: static tokens, no expiry or
-per-user management; use an identity provider for anything larger). Also:
+```bash
+cd backend && pytest && ruff check .
+cd frontend && npm test
+```
 
-- Run behind a TLS-terminating reverse proxy; enforce request-size and rate limits there.
-  The app rejects a declared `Content-Length` over 8 KB with `413` but cannot cap chunked bodies.
-- Set `DISABLE_DOCS=1` and list only your real frontend origin in `CORS_ORIGINS`.
-- Each audit line is a single `O_APPEND` write, so multiple workers can share one file.
-  Rotate and ship `AUDIT_PATH` externally (e.g. logrotate with `copytruncate`), and alert on `503`s:
-  a full or unwritable disk makes `/ask` fail closed. Use `/ready` as the readiness probe.
-- Responses send `Cache-Control: no-store` because content is role-gated.
-- CI enforces ruff, pytest with 90% coverage, `pip-audit`, and Node tests.
+GitHub runs the same checks automatically on every push.
+
+## Turning on sign-in and other settings
+
+Set these as environment variables before starting the backend:
+
+- `API_TOKENS` turns on sign-in. Format: `name:secret-token:role,name2:token2:role2`. Each token
+  (at least 16 characters) sets the highest role that person can use. The audit log records the
+  name, never the token.
+- `REQUIRE_AUTH=1` refuses to start if no tokens are set, so you cannot run open by accident.
+- `CORS_ORIGINS` lists the web page addresses allowed to call the API (for example
+  `http://127.0.0.1:5173`).
+- `DISABLE_DOCS=1` hides the `/docs` pages.
+- `DOCS_PATH` and `AUDIT_PATH` change where documents and the log live.
+
+Without `API_TOKENS`, the role you send is trusted. That is fine for a local demo only.
+
+## Before real use
+
+This is a starter, not a finished product. Known limits:
+
+- Secret hiding looks for known patterns (SSNs, common key formats, labeled secrets). Other secret
+  shapes can slip through.
+- Tokens are static: no expiry, no user management.
+- The audit log is a local file with no rotation. Watch for 503 errors if the disk fills up.
+- Run behind HTTPS and a reverse proxy that limits request size and rate.
+
+More detail is in [`SECURITY.md`](SECURITY.md).
 
 ## Contributing
 
-1. Fork, branch, then `cd backend` and `pip install -e ".[dev]"`.
-2. Keep changes deterministic (no network or model calls) and add tests in `tests/`.
-3. Run `ruff check .`, `ruff format .` and `pytest` before opening a PR; CI runs the same.
-
-## Deferred
-
-LLM/embeddings, user management and token expiry, containers/cloud, rate limiting, CORS, metrics.
+Fork, make a change with tests, run the test commands above, open a pull request.
 
 ## License
 
