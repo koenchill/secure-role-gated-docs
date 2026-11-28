@@ -11,13 +11,19 @@ from fastapi.responses import JSONResponse
 
 from .audit import AuditError, AuditLog
 from .policy import is_blocked, query_terms
-from .schemas import AskRequest, AskResponse, ErrorResponse, Excerpt
+from .schemas import AskRequest, AskResponse, ErrorResponse, Excerpt, ValidationErrorResponse
 from .store import DocStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 NO_MATCH = "No matching documents found."
 BAD_REQUEST = "Request cannot be processed."
 UNAVAILABLE = "Service temporarily unavailable."
+REQUEST_ID_HEADER = {
+    "X-Request-ID": {
+        "description": "Matches request_id in the audit log.",
+        "schema": {"type": "string"},
+    }
+}
 
 log = logging.getLogger("app")
 
@@ -52,7 +58,12 @@ def create_app(
     @app.post(
         "/ask",
         response_model=AskResponse,
-        responses={400: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+        responses={
+            200: {"headers": REQUEST_ID_HEADER},
+            400: {"model": ErrorResponse, "headers": REQUEST_ID_HEADER},
+            422: {"model": ValidationErrorResponse, "description": "Validation Error"},
+            503: {"model": ErrorResponse, "headers": REQUEST_ID_HEADER},
+        },
     )
     def ask(body: AskRequest):
         request_id = uuid.uuid4().hex

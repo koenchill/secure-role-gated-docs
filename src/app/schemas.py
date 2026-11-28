@@ -39,3 +39,13 @@ class AskResponse(BaseModel):
 
 class ErrorResponse(BaseModel):
     detail: str
+
+
+class FieldError(BaseModel):
+    field: str
+    type: str
+
+
+class ValidationErrorResponse(BaseModel):
+    detail: str
+    errors: list[FieldError]

@@ -217,6 +217,14 @@ def test_validation_errors_are_sanitized_and_unaudited(client, audit_path, paylo
     assert not audit_path.exists()
 
 
+def test_openapi_documents_real_422_and_request_id(client):
+    ask_op = client.get("/openapi.json").json()["paths"]["/ask"]["post"]["responses"]
+    assert ask_op["422"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "ValidationErrorResponse"
+    )
+    assert all("X-Request-ID" in ask_op[c]["headers"] for c in ("200", "400", "503"))
+
+
 def test_malformed_json_is_422(client):
     r = client.post("/ask", content="{bad", headers={"content-type": "application/json"})
     assert r.status_code == 422 and "bad" not in r.text

@@ -85,6 +85,14 @@ curl -s -X POST localhost:8000/ask -H "content-type: application/json" \
 cat logs/audit.jsonl
 ```
 
+Windows PowerShell (where `curl` is an alias, so use `Invoke-RestMethod`):
+
+```powershell
+$body = '{"user_id":"demo","role":"staff","question":"holiday"}'
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/ask -ContentType application/json -Body $body
+Get-Content logs\audit.jsonl
+```
+
 ## Contributing
 
 1. Fork, branch, `pip install -e ".[dev]"`.
