@@ -272,6 +272,43 @@ def test_env_paths_are_used(tmp_path, monkeypatch):
     assert (tmp_path / "env.jsonl").exists()
 
 
+ORIGIN = "http://127.0.0.1:5173"
+
+
+def test_cors_allowed_origin_preflight_and_exposed_request_id(audit_path):
+    c = TestClient(create_app(DOCS, audit_path, cors_origins=[ORIGIN]))
+    pre = c.options(
+        "/ask",
+        headers={
+            "Origin": ORIGIN,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+    assert pre.status_code == 200 and pre.headers["access-control-allow-origin"] == ORIGIN
+    r = c.post(
+        "/ask",
+        json={"user_id": "u", "role": "guest", "question": "holiday"},
+        headers={"Origin": ORIGIN},
+    )
+    assert r.headers["access-control-allow-origin"] == ORIGIN
+    assert "x-request-id" in r.headers["access-control-expose-headers"].lower()
+
+
+@pytest.mark.parametrize("origins", [None, ["*"]])
+def test_cors_off_by_default_and_wildcard_ignored(audit_path, monkeypatch, origins):
+    monkeypatch.delenv("CORS_ORIGINS", raising=False)
+    c = TestClient(create_app(DOCS, audit_path, cors_origins=origins))
+    r = c.get("/health", headers={"Origin": ORIGIN})
+    assert "access-control-allow-origin" not in r.headers
+
+
+def test_cors_origins_from_env(audit_path, monkeypatch):
+    monkeypatch.setenv("CORS_ORIGINS", f"{ORIGIN}, http://other.test")
+    r = TestClient(create_app(DOCS, audit_path)).get("/health", headers={"Origin": ORIGIN})
+    assert r.headers["access-control-allow-origin"] == ORIGIN
+
+
 def test_malformed_json_is_422(client):
     r = client.post("/ask", content="{bad", headers={"content-type": "application/json"})
     assert r.status_code == 422 and "bad" not in r.text

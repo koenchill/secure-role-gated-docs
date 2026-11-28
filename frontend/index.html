@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Secure Role-Gated Docs</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+      label { display: block; margin: 0.75rem 0 0.25rem; font-weight: 600; }
+      input, select { width: 100%; padding: 0.4rem; box-sizing: border-box; }
+      button { margin: 0.25rem 0.25rem 0 0; padding: 0.4rem 0.8rem; cursor: pointer; }
+      .banner { background: #fff4d6; border: 1px solid #e0b84d; padding: 0.5rem 0.75rem; }
+      .excerpt { border-left: 4px solid #4a7; padding-left: 0.75rem; margin: 1rem 0; }
+      .excerpt h3 { margin: 0; font-size: 1rem; }
+      .meta { color: #555; font-size: 0.85rem; }
+      .status.rejected, .status.invalid, .status.unavailable, .status.network, .status.error { color: #b00020; }
+    </style>
+  </head>
+  <body>
+    <h1>Secure Role-Gated Docs</h1>
+    <p class="banner">
+      Demo only: the role is chosen here and trusted by the API. Do not expose beyond localhost.
+    </p>
+
+    <form id="ask-form">
+      <label for="base-url">API base URL</label>
+      <input id="base-url" value="http://127.0.0.1:8000" />
+      <label for="user-id">User ID</label>
+      <input id="user-id" value="demo" />
+      <label for="role">Role</label>
+      <select id="role"></select>
+      <label for="question">Question</label>
+      <input id="question" autocomplete="off" />
+      <p><button type="submit">Ask</button></p>
+      <div>Try: <span id="presets"></span></div>
+    </form>
+
+    <section id="result" aria-live="polite"></section>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .audit import AuditError, AuditLog
@@ -37,8 +38,12 @@ def create_app(
     docs_path: Path | str | None = None,
     audit_path: Path | str | None = None,
     enable_docs: bool | None = None,
+    cors_origins: list[str] | None = None,
 ) -> FastAPI:
-    """Build the app. Env fallbacks: DOCS_PATH, AUDIT_PATH, DISABLE_DOCS=1."""
+    """Build the app. Env fallbacks: DOCS_PATH, AUDIT_PATH, DISABLE_DOCS=1, CORS_ORIGINS."""
+    if cors_origins is None:
+        cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",")]
+    cors_origins = [o for o in cors_origins if o and o != "*"]  # explicit origins only
     docs_path = Path(
         docs_path or os.environ.get("DOCS_PATH") or BACKEND_ROOT / "data" / "docs.json"
     )
@@ -64,6 +69,15 @@ def create_app(
         response = await call_next(request)
         response.headers["X-Request-ID"] = request.state.request_id
         return response
+
+    if cors_origins:  # added last so it is outermost and answers preflights
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_methods=["GET", "POST"],
+            allow_headers=["content-type"],
+            expose_headers=["X-Request-ID"],
+        )
 
     @app.exception_handler(RequestValidationError)
     async def _validation_handler(request: Request, exc: RequestValidationError):

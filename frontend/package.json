@@ -1,0 +1,9 @@
+{
+  "name": "secure-role-gated-docs-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "python -m http.server 5173",
+    "test": "node --test"
+  }
+}

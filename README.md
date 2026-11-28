@@ -23,7 +23,7 @@ Log:  backend/logs/audit.jsonl (created on first write)
 
 ```
 backend/    FastAPI service: src/app, tests/, data/, pyproject.toml
-frontend/   Thin client (not built yet; see frontend/README.md)
+frontend/   Static client, no build step; run and test steps in frontend/README.md
 .github/    CI (runs in backend/) and Dependabot
 ```
 
@@ -51,6 +51,7 @@ Configuration (environment variables):
 | `DOCS_PATH` | Documents file. Defaults to `backend/data/docs.json`; **required** if installed non-editably. |
 | `AUDIT_PATH` | Audit log file. Defaults to `backend/logs/audit.jsonl`. |
 | `DISABLE_DOCS=1` | Turn off Swagger UI, ReDoc and `/openapi.json`. |
+| `CORS_ORIGINS` | Comma-separated allowed browser origins (e.g. `http://127.0.0.1:5173`). Off by default; `*` is ignored. |
 
 `GET /ready` returns `200 {"status": "ready"}` when the audit location is writable
 (otherwise 503). It is not audited and creates nothing.
