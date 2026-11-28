@@ -1,6 +1,7 @@
 """Audit side-effect: one JSON line per handled POST /ask."""
 
 import json
+import os
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,17 @@ class AuditLog:
     def __init__(self, path: Path):
         self.path = Path(path)
         self._lock = threading.Lock()
+
+    def writable(self) -> bool:
+        """True if a write would plausibly succeed. Creates nothing."""
+        node = self.path
+        while not node.exists():
+            if node == node.parent:
+                return False
+            node = node.parent
+        if node == self.path:
+            return node.is_file() and os.access(node, os.W_OK)
+        return node.is_dir() and os.access(node, os.W_OK)
 
     def write(self, *, request_id: str, role: str, outcome: str, result_count: int) -> None:
         record = {

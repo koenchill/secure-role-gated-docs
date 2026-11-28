@@ -32,8 +32,18 @@ pip install -e ".[dev]"
 uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-Open <http://127.0.0.1:8000/docs> for Swagger UI. Run from the repo root. Override paths
-with the `DOCS_PATH` and `AUDIT_PATH` environment variables.
+Open <http://127.0.0.1:8000/docs> for Swagger UI. Run from the repo root.
+
+Configuration (environment variables):
+
+| Variable | Purpose |
+| --- | --- |
+| `DOCS_PATH` | Documents file. Defaults to `data/docs.json` in the repo; **required** if installed non-editably. |
+| `AUDIT_PATH` | Audit log file. Defaults to `logs/audit.jsonl`. |
+| `DISABLE_DOCS=1` | Turn off Swagger UI, ReDoc and `/openapi.json`. |
+
+`GET /ready` returns `200 {"status": "ready"}` when the audit location is writable
+(otherwise 503). It is not audited and creates nothing.
 
 ## Test and lint
 
@@ -54,7 +64,8 @@ ruff format --check .
 
 - **200** `{"answer", "excerpts": [{"doc_id","title","excerpt"}], "cited_doc_ids": [...]}`:
   up to 2 ranked, redacted excerpts. With no match, `answer` is `No matching documents found.`
-  and both lists are empty. The `X-Request-ID` response header matches the audit line.
+  and both lists are empty. Every response carries an `X-Request-ID` header that matches the
+  audit line (422 and unhandled 500 responses carry it too, but are not audited).
 - **400** `{"detail": "Request cannot be processed."}`: blank question or blocked phrase.
 - **422** `{"detail": "Invalid request.", "errors": [{"field","type"}]}`: never echoes input.
 - **503** `{"detail": "Service temporarily unavailable."}`: audit write failed; no content returned.

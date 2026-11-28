@@ -50,7 +50,9 @@ def load_docs(path: Path) -> list[Doc]:
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise DocStoreError(f"cannot read documents file: {exc.__class__.__name__}") from exc
+        raise DocStoreError(
+            f"cannot read documents file ({exc.__class__.__name__}); set DOCS_PATH to a valid file"
+        ) from exc
     if not isinstance(raw, list) or not raw:
         raise DocStoreError("documents file must be a non-empty JSON list")
 

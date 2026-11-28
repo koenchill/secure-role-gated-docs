@@ -225,6 +225,53 @@ def test_openapi_documents_real_422_and_request_id(client):
     assert all("X-Request-ID" in ask_op[c]["headers"] for c in ("200", "400", "503"))
 
 
+def test_ready_ok_creates_nothing(client, audit_path):
+    r = client.get("/ready")
+    assert r.status_code == 200 and r.json() == {"status": "ready"}
+    assert not audit_path.exists() and not audit_path.parent.exists()
+
+
+def test_ready_503_when_audit_unwritable(tmp_path):
+    r = TestClient(create_app(DOCS, tmp_path)).get("/ready")  # a directory, not a file
+    assert r.status_code == 503 and r.json() == {"detail": "Service temporarily unavailable."}
+
+
+def test_request_id_on_every_response_type(client):
+    ok = ask(client, "holiday")
+    bad = client.post("/ask", json={"role": "guest"})
+    assert len(ok.headers["X-Request-ID"]) == 32
+    assert len(bad.headers["X-Request-ID"]) == 32 and bad.status_code == 422
+
+
+def test_unhandled_error_is_generic_500_with_request_id(audit_path):
+    app = create_app(DOCS, audit_path)
+
+    @app.get("/boom")
+    def boom():
+        raise RuntimeError("secret internal detail")
+
+    r = TestClient(app, raise_server_exceptions=False).get("/boom")
+    assert r.status_code == 500 and r.json() == {"detail": "Internal server error."}
+    assert "secret" not in r.text and len(r.headers["X-Request-ID"]) == 32
+
+
+def test_docs_can_be_disabled(audit_path, monkeypatch):
+    monkeypatch.setenv("DISABLE_DOCS", "1")
+    c = TestClient(create_app(DOCS, audit_path))
+    assert all(c.get(p).status_code == 404 for p in ("/docs", "/redoc", "/openapi.json"))
+    assert (
+        TestClient(create_app(DOCS, audit_path, enable_docs=True)).get("/docs").status_code == 200
+    )
+
+
+def test_env_paths_are_used(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCS_PATH", str(DOCS))
+    monkeypatch.setenv("AUDIT_PATH", str(tmp_path / "env.jsonl"))
+    c = TestClient(create_app())
+    assert ask(c, "holiday").status_code == 200
+    assert (tmp_path / "env.jsonl").exists()
+
+
 def test_malformed_json_is_422(client):
     r = client.post("/ask", content="{bad", headers={"content-type": "application/json"})
     assert r.status_code == 422 and "bad" not in r.text

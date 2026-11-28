@@ -18,6 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 NO_MATCH = "No matching documents found."
 BAD_REQUEST = "Request cannot be processed."
 UNAVAILABLE = "Service temporarily unavailable."
+INTERNAL = "Internal server error."
 REQUEST_ID_HEADER = {
     "X-Request-ID": {
         "description": "Matches request_id in the audit log.",
@@ -28,17 +29,39 @@ REQUEST_ID_HEADER = {
 log = logging.getLogger("app")
 
 
+def _flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes"}
+
+
 def create_app(
-    docs_path: Path | str | None = None, audit_path: Path | str | None = None
+    docs_path: Path | str | None = None,
+    audit_path: Path | str | None = None,
+    enable_docs: bool | None = None,
 ) -> FastAPI:
+    """Build the app. Env fallbacks: DOCS_PATH, AUDIT_PATH, DISABLE_DOCS=1."""
     docs_path = Path(docs_path or os.environ.get("DOCS_PATH") or REPO_ROOT / "data" / "docs.json")
     audit_path = Path(
         audit_path or os.environ.get("AUDIT_PATH") or REPO_ROOT / "logs" / "audit.jsonl"
     )
+    if enable_docs is None:
+        enable_docs = not _flag("DISABLE_DOCS")
     store = DocStore.from_file(docs_path)  # fail fast on bad data
     audit = AuditLog(audit_path)
 
-    app = FastAPI(title="Document Access & Redaction API", version="0.1.0")
+    app = FastAPI(
+        title="Document Access & Redaction API",
+        version="0.1.0",
+        docs_url="/docs" if enable_docs else None,
+        redoc_url="/redoc" if enable_docs else None,
+        openapi_url="/openapi.json" if enable_docs else None,
+    )
+
+    @app.middleware("http")
+    async def _request_id(request: Request, call_next):
+        request.state.request_id = uuid.uuid4().hex
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request.state.request_id
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def _validation_handler(request: Request, exc: RequestValidationError):
@@ -51,9 +74,24 @@ def create_app(
             status_code=422, content={"detail": "Invalid request.", "errors": errors}
         )
 
+    @app.exception_handler(Exception)
+    async def _unhandled(request: Request, exc: Exception):
+        request_id = getattr(request.state, "request_id", uuid.uuid4().hex)
+        log.error("unhandled %s for request %s", type(exc).__name__, request_id)
+        return JSONResponse(
+            status_code=500, content={"detail": INTERNAL}, headers={"X-Request-ID": request_id}
+        )
+
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/ready", responses={503: {"model": ErrorResponse}})
+    def ready():
+        """Readiness: the audit log location is writable (without creating it)."""
+        if audit.writable():
+            return {"status": "ready"}
+        return JSONResponse(status_code=503, content={"detail": UNAVAILABLE})
 
     @app.post(
         "/ask",
@@ -65,9 +103,8 @@ def create_app(
             503: {"model": ErrorResponse, "headers": REQUEST_ID_HEADER},
         },
     )
-    def ask(body: AskRequest):
-        request_id = uuid.uuid4().hex
-        headers = {"X-Request-ID": request_id}
+    def ask(body: AskRequest, request: Request):
+        request_id = request.state.request_id
         role = body.role.value
         hits = []
 
@@ -83,16 +120,16 @@ def create_app(
             audit.write(request_id=request_id, role=role, outcome=outcome, result_count=len(hits))
         except AuditError:
             log.error("audit write failed for request %s", request_id)
-            return JSONResponse(status_code=503, content={"detail": UNAVAILABLE}, headers=headers)
+            return JSONResponse(status_code=503, content={"detail": UNAVAILABLE})
 
         if status == 400:
-            return JSONResponse(status_code=400, content={"detail": BAD_REQUEST}, headers=headers)
+            return JSONResponse(status_code=400, content={"detail": BAD_REQUEST})
 
         payload = AskResponse(
             answer=f"Found {len(hits)} matching document(s)." if hits else NO_MATCH,
             excerpts=[Excerpt(doc_id=h.doc.id, title=h.doc.title, excerpt=h.excerpt) for h in hits],
             cited_doc_ids=[h.doc.id for h in hits],
         )
-        return JSONResponse(content=payload.model_dump(), headers=headers)
+        return JSONResponse(content=payload.model_dump())
 
     return app
