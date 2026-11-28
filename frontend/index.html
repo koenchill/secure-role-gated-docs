@@ -17,7 +17,7 @@
       .excerpt { border-left: 4px solid #4a7; padding-left: 0.75rem; margin: 1rem 0; }
       .excerpt h3 { margin: 0; font-size: 1rem; }
       .meta { color: #555; font-size: 0.85rem; }
-      .status.rejected, .status.invalid, .status.unavailable, .status.network, .status.error { color: #b00020; }
+      .status.rejected, .status.unauthorized, .status.invalid, .status.unavailable, .status.network, .status.error { color: #b00020; }
     </style>
   </head>
   <body>
@@ -29,6 +29,8 @@
     <form id="ask-form">
       <label for="base-url">API base URL</label>
       <input id="base-url" value="http://127.0.0.1:8000" />
+      <label for="token">API token (only if the server sets API_TOKENS)</label>
+      <input id="token" type="password" autocomplete="off" />
       <label for="user-id">User ID</label>
       <input id="user-id" value="demo" />
       <label for="role">Role</label>

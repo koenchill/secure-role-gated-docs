@@ -48,6 +48,23 @@ test("400 -> rejected with generic message", async () => {
   assert.deepEqual([r.kind, r.message], ["rejected", "Request cannot be processed."]);
 });
 
+test("token is sent as a Bearer header only when provided", async () => {
+  const body = { answer: "x", excerpts: [], cited_doc_ids: [] };
+  const withToken = fakeFetch(200, body);
+  await ask("http://h", payload, withToken.impl, "tok");
+  assert.equal(withToken.calls[0].init.headers.authorization, "Bearer tok");
+  const without = fakeFetch(200, body);
+  await ask("http://h", payload, without.impl);
+  assert.equal("authorization" in without.calls[0].init.headers, false);
+});
+
+test("401 -> unauthorized, 403 -> rejected", async () => {
+  const a = await ask("http://h", payload, fakeFetch(401, { detail: "Authentication required." }).impl);
+  assert.equal(a.kind, "unauthorized");
+  const f = await ask("http://h", payload, fakeFetch(403, { detail: "Forbidden." }).impl);
+  assert.deepEqual([f.kind, f.message], ["rejected", "Forbidden."]);
+});
+
 test("413 -> rejected", async () => {
   const r = await ask("http://h", payload, fakeFetch(413, { detail: "Request too large." }).impl);
   assert.deepEqual([r.kind, r.message], ["rejected", "Request too large."]);

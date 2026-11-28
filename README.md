@@ -4,8 +4,9 @@ A small, fully deterministic FastAPI service that answers questions from four sy
 documents, gated by caller role, with redaction applied before indexing and an audit log.
 No network calls, no models, no real secrets.
 
-> **Demo only:** the caller supplies `role` in the request body. Add real authentication
-> before any non-local exposure. The service binds to `127.0.0.1` by default.
+> **Demo mode:** with no `API_TOKENS` set, the caller supplies `role` and it is trusted.
+> Set `API_TOKENS` (and `REQUIRE_AUTH=1`) before any non-local exposure; see
+> [Authentication](#authentication). The service binds to `127.0.0.1` by default.
 
 ## Architecture
 
@@ -52,6 +53,17 @@ Configuration (environment variables):
 | `AUDIT_PATH` | Audit log file. Defaults to `backend/logs/audit.jsonl`. |
 | `DISABLE_DOCS=1` | Turn off Swagger UI, ReDoc and `/openapi.json`. |
 | `CORS_ORIGINS` | Comma-separated allowed browser origins (e.g. `http://127.0.0.1:5173`). Off by default; `*` is ignored. |
+| `API_TOKENS` | `label:token:role,...` (token >= 16 chars). Enables bearer auth; see below. |
+| `REQUIRE_AUTH=1` | Refuse to start unless `API_TOKENS` is set (prevents accidentally running open). |
+
+### Authentication
+
+When `API_TOKENS` is set, `POST /ask` requires `Authorization: Bearer <token>`. A token grants a
+**maximum role**; the request's `role` may be that role or lower (least privilege), otherwise `403`.
+Missing or wrong tokens return `401`. Auth runs before body validation. `/health` and `/ready`
+stay open. Audit lines record the token's `label` as `principal` (never the token).
+Generate tokens with e.g. `python -c "import secrets; print(secrets.token_urlsafe(32))"` and
+keep them out of the repo.
 
 `GET /ready` returns `200 {"status": "ready"}` when the audit location is writable
 (otherwise 503). It is not audited and creates nothing.
@@ -79,6 +91,7 @@ ruff format --check .
   and both lists are empty. Every response carries an `X-Request-ID` header that matches the
   audit line (422 and unhandled 500 responses carry it too, but are not audited).
 - **400** `{"detail": "Request cannot be processed."}`: blank question or blocked phrase.
+- **401** `{"detail": "Authentication required."}` and **403** `{"detail": "Forbidden."}`: only when auth is enabled.
 - **413** `{"detail": "Request too large."}`: declared body over 8 KB (not audited).
 - **422** `{"detail": "Invalid request.", "errors": [{"field","type"}]}`: never echoes input.
 - **503** `{"detail": "Service temporarily unavailable."}`: audit write failed; no content returned.
@@ -90,8 +103,11 @@ ruff format --check .
 - Whole-word, case-insensitive match; common filler words ignored.
 - Rank by number of distinct matching words, ties by document ID; max two results.
 - Excerpt: first matching body sentence (opening sentence for title-only matches), max 200 chars.
-- Audit line: UTC timestamp, request ID, role, outcome (`ok`, `no_match`, `blank`, `blocked`),
-  result count. No `user_id`, question, or answer. 422s are not audited.
+- Audit line: UTC timestamp, request ID, principal (token label, or null), role (null when
+  unauthenticated), outcome (`ok`, `no_match`, `blank`, `blocked`, `forbidden`, `unauthorized`),
+  result count. No `user_id`, question, or answer. 413 and 422 are not audited.
+- Redaction (pattern-based, applied to every role): dashed or labeled SSNs, `sk_/pk_/rk_` keys,
+  AWS `AKIA...` and GitHub `ghp_...` tokens, and labeled `api key`/`secret`/`token`/`password` values.
 
 ## Demo (about 5 minutes)
 
@@ -119,7 +135,8 @@ Get-Content logs\audit.jsonl
 
 ## Production notes
 
-Not production-ready until real authentication is added (see `SECURITY.md`). Beyond that:
+Run with `API_TOKENS` and `REQUIRE_AUTH=1` (token auth is basic: static tokens, no expiry or
+per-user management; use an identity provider for anything larger). Also:
 
 - Run behind a TLS-terminating reverse proxy; enforce request-size and rate limits there.
   The app rejects a declared `Content-Length` over 8 KB with `413` but cannot cap chunked bodies.
@@ -138,7 +155,7 @@ Not production-ready until real authentication is added (see `SECURITY.md`). Bey
 
 ## Deferred
 
-Frontend, LLM/embeddings, real authentication, containers/cloud, rate limiting, CORS, metrics.
+LLM/embeddings, user management and token expiry, containers/cloud, rate limiting, CORS, metrics.
 
 ## License
 

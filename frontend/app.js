@@ -63,11 +63,16 @@ form.addEventListener("submit", async (ev) => {
   button.disabled = true;
   try {
     render(
-      await ask($("base-url").value, {
-        user_id: $("user-id").value,
-        role: $("role").value,
-        question: $("question").value,
-      }),
+      await ask(
+        $("base-url").value,
+        {
+          user_id: $("user-id").value,
+          role: $("role").value,
+          question: $("question").value,
+        },
+        undefined,
+        $("token").value.trim(),
+      ),
     );
   } finally {
     button.disabled = false;

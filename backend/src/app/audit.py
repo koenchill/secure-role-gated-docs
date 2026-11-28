@@ -27,10 +27,19 @@ class AuditLog:
             return node.is_file() and os.access(node, os.W_OK)
         return node.is_dir() and os.access(node, os.W_OK)
 
-    def write(self, *, request_id: str, role: str, outcome: str, result_count: int) -> None:
+    def write(
+        self,
+        *,
+        request_id: str,
+        role: str | None,
+        outcome: str,
+        result_count: int,
+        principal: str | None = None,
+    ) -> None:
         record = {
             "timestamp": datetime.now(UTC).isoformat(),
             "request_id": request_id,
+            "principal": principal,  # token label; null when auth is off or unauthenticated
             "role": role,
             "outcome": outcome,
             "result_count": result_count,

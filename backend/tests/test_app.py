@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth import AuthConfigError
 from app.main import create_app
 from app.policy import REDACTED, is_blocked, query_terms, redact, searchable_terms
 from app.store import EXCERPT_MAX, DocStore, DocStoreError, _truncate, load_docs
@@ -50,6 +51,25 @@ def test_redact_ssn_and_labeled_key():
     out = redact(f"SSN {RAW_SSN}. API key: {RAW_KEY}.")
     assert RAW_SSN not in out and RAW_KEY not in out
     assert out == f"SSN {REDACTED}. API key: {REDACTED}."
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "SSN 123456789",
+        "Social Security Number: 123 45 6789",
+        "key sk_live_abc123_DEF-456",
+        "id AKIAABCDEFGHIJKLMNOP here",
+        "gh token ghp_abcdefghijklmnopqrstuvwxyz0123",
+        "password: hunter2!x",
+        "secret=abc/def+ghi==",
+    ],
+)
+def test_redact_wider_formats(raw):
+    out = redact(raw)
+    assert REDACTED in out
+    for leaked in ("123456789", "6789", "abc123", "AKIAABCDEF", "ghp_", "hunter2", "abc/def"):
+        assert leaked not in out
 
 
 def test_redacted_token_not_searchable():
@@ -272,6 +292,85 @@ def test_env_paths_are_used(tmp_path, monkeypatch):
     assert (tmp_path / "env.jsonl").exists()
 
 
+TOKENS = "alice:alice-token-0123456789:staff,root:root-token-0123456789abc:admin"
+ALICE = {"Authorization": "Bearer alice-token-0123456789"}
+ROOT_TOKEN = {"Authorization": "Bearer root-token-0123456789abc"}
+
+
+@pytest.fixture
+def auth_client(audit_path):
+    return TestClient(create_app(DOCS, audit_path, api_tokens=TOKENS))
+
+
+def ask_h(client, question, role, headers=None):
+    body = {"user_id": "u", "role": role, "question": question}
+    return client.post("/ask", json=body, headers=headers or {})
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [None, {"Authorization": "Bearer wrong-token-0000000000"}, {"Authorization": "Basic x"}],
+)
+def test_auth_missing_or_bad_token_is_401_audited(auth_client, audit_path, headers):
+    r = ask_h(auth_client, "holiday", "guest", headers)
+    assert r.status_code == 401 and r.json() == {"detail": "Authentication required."}
+    assert r.headers["www-authenticate"] == "Bearer" and len(r.headers["X-Request-ID"]) == 32
+    (line,) = audit_lines(audit_path)
+    assert (line["outcome"], line["role"], line["principal"]) == ("unauthorized", None, None)
+
+
+def test_auth_checked_before_body_validation(auth_client):
+    assert auth_client.post("/ask", json={"role": "nope"}).status_code == 401
+
+
+def test_auth_token_caps_role_and_audit_names_principal(auth_client, audit_path):
+    assert ask_h(auth_client, "holiday", "staff", ALICE).json()["cited_doc_ids"] == [
+        "doc-001",
+        "doc-003",
+    ]
+    assert ask_h(auth_client, "holiday", "guest", ALICE).json()["cited_doc_ids"] == ["doc-001"]
+    forbidden = ask_h(auth_client, "payroll", "admin", ALICE)
+    assert forbidden.status_code == 403 and forbidden.json() == {"detail": "Forbidden."}
+    assert ask_h(auth_client, "payroll", "admin", ROOT_TOKEN).json()["cited_doc_ids"] == ["doc-004"]
+    lines = audit_lines(audit_path)
+    assert [(x["principal"], x["role"], x["outcome"]) for x in lines] == [
+        ("alice", "staff", "ok"),
+        ("alice", "guest", "ok"),
+        ("alice", "admin", "forbidden"),
+        ("root", "admin", "ok"),
+    ]
+    raw = audit_path.read_text(encoding="utf-8")
+    assert "alice-token" not in raw and "root-token" not in raw
+
+
+def test_health_and_ready_need_no_token(auth_client):
+    assert auth_client.get("/health").status_code == 200
+    assert auth_client.get("/ready").status_code == 200
+
+
+def test_api_tokens_from_env_and_require_auth(audit_path, monkeypatch):
+    monkeypatch.setenv("API_TOKENS", TOKENS)
+    assert ask_h(TestClient(create_app(DOCS, audit_path)), "x", "guest").status_code == 401
+    monkeypatch.delenv("API_TOKENS")
+    with pytest.raises(AuthConfigError):
+        create_app(DOCS, audit_path, require_auth=True)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "bad",
+        "a:short:staff",
+        "a:token-0123456789abcd:root",
+        "a:token-0123456789abcd:guest,a:other-0123456789abcd:staff",
+    ],
+)
+def test_bad_api_tokens_fail_fast_without_echoing_tokens(audit_path, spec):
+    with pytest.raises(AuthConfigError) as exc:
+        create_app(DOCS, audit_path, api_tokens=spec)
+    assert "token-0123456789abcd" not in str(exc.value)
+
+
 ORIGIN = "http://127.0.0.1:5173"
 
 
@@ -352,7 +451,15 @@ def test_audit_line_shape_and_privacy(client, audit_path):
         ("admin", "blocked", 0),
     ]
     first = lines[0]
-    assert set(first) == {"timestamp", "request_id", "role", "outcome", "result_count"}
+    assert set(first) == {
+        "timestamp",
+        "request_id",
+        "principal",
+        "role",
+        "outcome",
+        "result_count",
+    }
+    assert first["principal"] is None  # auth off
     assert first["request_id"] == r.headers["X-Request-ID"]
     assert datetime.fromisoformat(first["timestamp"]).utcoffset().total_seconds() == 0
     raw = audit_path.read_text(encoding="utf-8")

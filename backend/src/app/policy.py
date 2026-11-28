@@ -22,13 +22,26 @@ BLOCKED_PHRASES = (
 )
 
 _SSN = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
-_API_KEY = re.compile(r"(\bapi[ _-]?key\s*[:=]\s*)[A-Za-z0-9_\-]+", re.IGNORECASE)
+_SSN_LABELED = re.compile(
+    r"(\b(?:ssn|social security(?: number)?)\s*[:#=]?\s*)(?:\d{9}|\d{3} \d{2} \d{4})\b",
+    re.IGNORECASE,
+)
+_KEY_PREFIX = re.compile(
+    r"\b(?:(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9_\-]+|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,})"
+)
+_LABELED = re.compile(
+    r"(\b(?:api[ _-]?key|secret|token|password|passwd)\s*[:=]\s*)[A-Za-z0-9_\-./+=]+",
+    re.IGNORECASE,
+)
 _WORD = re.compile(r"[a-z0-9]+")
 
 
 def redact(text: str) -> str:
+    """Mask SSNs, well-known key formats, and labeled secrets (pattern-based, not exhaustive)."""
     text = _SSN.sub(REDACTED, text)
-    return _API_KEY.sub(lambda m: m.group(1) + REDACTED, text)
+    text = _SSN_LABELED.sub(lambda m: m.group(1) + REDACTED, text)
+    text = _KEY_PREFIX.sub(REDACTED, text)
+    return _LABELED.sub(lambda m: m.group(1) + REDACTED, text)
 
 
 def tokenize(text: str) -> list[str]:

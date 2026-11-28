@@ -6,12 +6,14 @@ export const ROLES = ["guest", "staff", "admin"];
  * POST /ask and normalize every documented outcome into one shape:
  * { kind: "ok" | "empty" | "rejected" | "invalid" | "unavailable" | "network" | "error", ... }
  */
-export async function ask(baseUrl, payload, fetchImpl = globalThis.fetch) {
+export async function ask(baseUrl, payload, fetchImpl = globalThis.fetch, token = "") {
+  const headers = { "content-type": "application/json" };
+  if (token) headers.authorization = `Bearer ${token}`;
   let res;
   try {
     res = await fetchImpl(`${baseUrl.replace(/\/+$/, "")}/ask`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers,
       body: JSON.stringify(payload),
     });
   } catch {
@@ -38,7 +40,10 @@ export async function ask(baseUrl, payload, fetchImpl = globalThis.fetch) {
       citedDocIds: body.cited_doc_ids,
     };
   }
-  if (res.status === 400 || res.status === 413) {
+  if (res.status === 401) {
+    return { kind: "unauthorized", requestId, message: "Authentication required: set a valid token." };
+  }
+  if ([400, 403, 413].includes(res.status)) {
     return { kind: "rejected", requestId, message: body?.detail ?? "Request cannot be processed." };
   }
   if (res.status === 422) {

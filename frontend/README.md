@@ -44,4 +44,6 @@ npm test        # node --test, Node 20+
 Each result shows a Request ID; it should match a line in `backend/logs/audit.jsonl`.
 Stop the backend to see the network error message.
 
-`role` is chosen in the browser and trusted by the API (demo only).
+If the backend sets `API_TOKENS`, paste a token into the token field (kept only in the page, never
+stored). A missing or wrong token shows "Authentication required"; asking for a role above the
+token's maximum shows "Forbidden.". Without `API_TOKENS`, the chosen role is trusted (demo only).
