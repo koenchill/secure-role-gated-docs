@@ -79,6 +79,7 @@ ruff format --check .
   and both lists are empty. Every response carries an `X-Request-ID` header that matches the
   audit line (422 and unhandled 500 responses carry it too, but are not audited).
 - **400** `{"detail": "Request cannot be processed."}`: blank question or blocked phrase.
+- **413** `{"detail": "Request too large."}`: declared body over 8 KB (not audited).
 - **422** `{"detail": "Invalid request.", "errors": [{"field","type"}]}`: never echoes input.
 - **503** `{"detail": "Service temporarily unavailable."}`: audit write failed; no content returned.
 
@@ -115,6 +116,19 @@ $body = '{"user_id":"demo","role":"staff","question":"holiday"}'
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/ask -ContentType application/json -Body $body
 Get-Content logs\audit.jsonl
 ```
+
+## Production notes
+
+Not production-ready until real authentication is added (see `SECURITY.md`). Beyond that:
+
+- Run behind a TLS-terminating reverse proxy; enforce request-size and rate limits there.
+  The app rejects a declared `Content-Length` over 8 KB with `413` but cannot cap chunked bodies.
+- Set `DISABLE_DOCS=1` and list only your real frontend origin in `CORS_ORIGINS`.
+- Each audit line is a single `O_APPEND` write, so multiple workers can share one file.
+  Rotate and ship `AUDIT_PATH` externally (e.g. logrotate with `copytruncate`), and alert on `503`s:
+  a full or unwritable disk makes `/ask` fail closed. Use `/ready` as the readiness probe.
+- Responses send `Cache-Control: no-store` because content is role-gated.
+- CI enforces ruff, pytest with 90% coverage, `pip-audit`, and Node tests.
 
 ## Contributing
 

@@ -38,7 +38,7 @@ export async function ask(baseUrl, payload, fetchImpl = globalThis.fetch) {
       citedDocIds: body.cited_doc_ids,
     };
   }
-  if (res.status === 400) {
+  if (res.status === 400 || res.status === 413) {
     return { kind: "rejected", requestId, message: body?.detail ?? "Request cannot be processed." };
   }
   if (res.status === 422) {

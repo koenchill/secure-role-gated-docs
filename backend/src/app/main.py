@@ -20,6 +20,8 @@ NO_MATCH = "No matching documents found."
 BAD_REQUEST = "Request cannot be processed."
 UNAVAILABLE = "Service temporarily unavailable."
 INTERNAL = "Internal server error."
+TOO_LARGE = "Request too large."
+MAX_BODY_BYTES = 8192  # declared Content-Length cap; also enforce at the reverse proxy
 REQUEST_ID_HEADER = {
     "X-Request-ID": {
         "description": "Matches request_id in the audit log.",
@@ -66,8 +68,14 @@ def create_app(
     @app.middleware("http")
     async def _request_id(request: Request, call_next):
         request.state.request_id = uuid.uuid4().hex
-        response = await call_next(request)
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > MAX_BODY_BYTES:
+            response = JSONResponse(status_code=413, content={"detail": TOO_LARGE})
+        else:
+            response = await call_next(request)
         response.headers["X-Request-ID"] = request.state.request_id
+        response.headers["Cache-Control"] = "no-store"  # role-gated content must not be cached
+        response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
     if cors_origins:  # added last so it is outermost and answers preflights
@@ -115,6 +123,7 @@ def create_app(
         responses={
             200: {"headers": REQUEST_ID_HEADER},
             400: {"model": ErrorResponse, "headers": REQUEST_ID_HEADER},
+            413: {"model": ErrorResponse, "headers": REQUEST_ID_HEADER},
             422: {"model": ValidationErrorResponse, "description": "Validation Error"},
             503: {"model": ErrorResponse, "headers": REQUEST_ID_HEADER},
         },

@@ -36,9 +36,14 @@ class AuditLog:
             "result_count": result_count,
         }
         try:
+            line = (json.dumps(record) + "\n").encode("utf-8")
             with self._lock:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
-                with self.path.open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(record) + "\n")
+                # One O_APPEND write per line: safe across multiple worker processes.
+                fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o640)
+                try:
+                    os.write(fd, line)
+                finally:
+                    os.close(fd)
         except OSError as exc:
             raise AuditError("audit write failed") from exc

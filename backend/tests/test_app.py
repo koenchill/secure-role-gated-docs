@@ -309,6 +309,31 @@ def test_cors_origins_from_env(audit_path, monkeypatch):
     assert r.headers["access-control-allow-origin"] == ORIGIN
 
 
+def test_oversized_body_is_413_and_unaudited(client, audit_path):
+    r = client.post(
+        "/ask",
+        content=b'{"user_id":"u","role":"guest","question":"' + b"a" * 9000 + b'"}',
+        headers={"content-type": "application/json"},
+    )
+    assert r.status_code == 413 and r.json() == {"detail": "Request too large."}
+    assert len(r.headers["X-Request-ID"]) == 32 and not audit_path.exists()
+
+
+def test_no_store_and_nosniff_headers(client):
+    for r in (client.get("/health"), ask(client, "holiday", "staff")):
+        assert r.headers["cache-control"] == "no-store"
+        assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_audit_appends_across_instances(tmp_path):
+    from app.audit import AuditLog
+
+    path = tmp_path / "a" / "audit.jsonl"
+    for _ in range(2):  # two writers, as with multiple workers
+        AuditLog(path).write(request_id="r", role="guest", outcome="ok", result_count=1)
+    assert len(audit_lines(path)) == 2
+
+
 def test_malformed_json_is_422(client):
     r = client.post("/ask", content="{bad", headers={"content-type": "application/json"})
     assert r.status_code == 422 and "bad" not in r.text

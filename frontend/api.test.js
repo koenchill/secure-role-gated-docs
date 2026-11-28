@@ -48,6 +48,11 @@ test("400 -> rejected with generic message", async () => {
   assert.deepEqual([r.kind, r.message], ["rejected", "Request cannot be processed."]);
 });
 
+test("413 -> rejected", async () => {
+  const r = await ask("http://h", payload, fakeFetch(413, { detail: "Request too large." }).impl);
+  assert.deepEqual([r.kind, r.message], ["rejected", "Request too large."]);
+});
+
 test("422 -> invalid with formatted field errors", async () => {
   const body = { detail: "Invalid request.", errors: [{ field: "role", type: "enum" }] };
   const r = await ask("http://h", payload, fakeFetch(422, body).impl);
