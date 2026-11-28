@@ -22,26 +22,36 @@
   </head>
   <body>
     <h1>Secure Role-Gated Docs</h1>
-    <p class="banner">
-      Demo only: the role is chosen here and trusted by the API. Do not expose beyond localhost.
-    </p>
 
-    <form id="ask-form">
-      <label for="base-url">API base URL</label>
-      <input id="base-url" value="http://127.0.0.1:8000" />
-      <label for="token">API token (only if the server sets API_TOKENS)</label>
-      <input id="token" type="password" autocomplete="off" />
-      <label for="user-id">User ID</label>
-      <input id="user-id" value="demo" />
-      <label for="role">Role</label>
-      <select id="role"></select>
-      <label for="question">Question</label>
-      <input id="question" autocomplete="off" />
-      <p><button type="submit">Ask</button></p>
-      <div>Try: <span id="presets"></span></div>
-    </form>
+    <section id="login-view" hidden>
+      <h2>Sign in</h2>
+      <form id="login-form">
+        <label for="base-url">API address</label>
+        <input id="base-url" />
+        <label for="token">Access token</label>
+        <input id="token" type="password" autocomplete="off" />
+        <p><button type="submit">Sign in</button></p>
+      </form>
+      <p id="login-error" class="status unauthorized" role="alert"></p>
+    </section>
 
-    <section id="result" aria-live="polite"></section>
+    <section id="app-view" hidden>
+      <p class="banner">
+        <span id="whoami"></span> <button id="sign-out" type="button" hidden>Sign out</button>
+        <br /><span class="meta">API: <span id="api-url"></span></span>
+      </p>
+      <form id="ask-form">
+        <label for="user-id">User ID</label>
+        <input id="user-id" value="demo" />
+        <label for="role">Role</label>
+        <select id="role"></select>
+        <label for="question">Question</label>
+        <input id="question" autocomplete="off" />
+        <p><button type="submit">Ask</button></p>
+        <div>Try: <span id="presets"></span></div>
+      </form>
+      <section id="result" aria-live="polite"></section>
+    </section>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

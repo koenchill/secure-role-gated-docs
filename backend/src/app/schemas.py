@@ -41,6 +41,12 @@ class ErrorResponse(BaseModel):
     detail: str
 
 
+class MeResponse(BaseModel):
+    auth_required: bool
+    principal: str | None
+    max_role: Role
+
+
 class FieldError(BaseModel):
     field: str
     type: str

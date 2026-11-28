@@ -55,6 +55,66 @@ export async function ask(baseUrl, payload, fetchImpl = globalThis.fetch, token 
   return { kind: "error", requestId, status: res.status, message: "Unexpected response from the API." };
 }
 
+/**
+ * GET /me: sign-in check. Returns { kind: "ok", authRequired, principal, maxRole } when the
+ * token is accepted (or no sign-in is needed), { kind: "unauthorized" } for a missing or bad
+ * token, { kind: "network" } or { kind: "error" } otherwise.
+ */
+export async function getMe(baseUrl, token = "", fetchImpl = globalThis.fetch) {
+  const headers = token ? { authorization: `Bearer ${token}` } : {};
+  let res;
+  try {
+    res = await fetchImpl(`${baseUrl.replace(/\/+$/, "")}/me`, { headers });
+  } catch {
+    return {
+      kind: "network",
+      message: "Could not reach the API. Is it running, and is this page's origin in CORS_ORIGINS?",
+    };
+  }
+  if (res.status === 401) return { kind: "unauthorized" };
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    // handled below
+  }
+  if (res.status === 200 && body && ROLES.includes(body.max_role)) {
+    return {
+      kind: "ok",
+      authRequired: Boolean(body.auth_required),
+      principal: body.principal,
+      maxRole: body.max_role,
+    };
+  }
+  return { kind: "error", message: "Unexpected response from the API." };
+}
+
+/** Roles a user may request: their maximum role and everything below it. */
+export function rolesUpTo(maxRole) {
+  const i = ROLES.indexOf(maxRole);
+  return i === -1 ? [ROLES[0]] : ROLES.slice(0, i + 1);
+}
+
+// Session = { baseUrl, token }, kept per browser tab (sessionStorage). Storage is injectable.
+const SESSION_KEY = "srgd.session";
+
+export function saveSession(session, storage = globalThis.sessionStorage) {
+  storage.setItem(SESSION_KEY, JSON.stringify({ baseUrl: session.baseUrl, token: session.token }));
+}
+
+export function loadSession(storage = globalThis.sessionStorage) {
+  try {
+    const s = JSON.parse(storage.getItem(SESSION_KEY));
+    return s && typeof s.baseUrl === "string" && typeof s.token === "string" ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearSession(storage = globalThis.sessionStorage) {
+  storage.removeItem(SESSION_KEY);
+}
+
 /** [{field, type}] -> ["field: type"] */
 export function formatErrors(errors) {
   return (errors ?? []).map((e) => `${e.field}: ${e.type}`);

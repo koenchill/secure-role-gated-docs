@@ -14,7 +14,15 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from .audit import AuditError, AuditLog
 from .auth import AuthConfigError, AuthError, Principal, authenticate, load_principals
 from .policy import ROLE_RANK, is_blocked, query_terms
-from .schemas import AskRequest, AskResponse, ErrorResponse, Excerpt, ValidationErrorResponse
+from .schemas import (
+    AskRequest,
+    AskResponse,
+    ErrorResponse,
+    Excerpt,
+    MeResponse,
+    Role,
+    ValidationErrorResponse,
+)
 from .store import DocStore
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -152,6 +160,17 @@ def create_app(
             content={"detail": UNAUTHORIZED},
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    @app.get(
+        "/me",
+        response_model=MeResponse,
+        responses={401: {"model": ErrorResponse, "headers": REQUEST_ID_HEADER}},
+    )
+    def me(principal: Principal | None = Depends(current_principal)):
+        """Who am I? Used by the UI to sign in. Without API_TOKENS the server is in demo mode."""
+        if principal is None:
+            return MeResponse(auth_required=False, principal=None, max_role=Role.admin)
+        return MeResponse(auth_required=True, principal=principal.label, max_role=principal.role)
 
     @app.get("/health")
     def health() -> dict[str, str]:

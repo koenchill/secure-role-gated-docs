@@ -44,6 +44,30 @@ npm test        # node --test, Node 20+
 Each result shows a Request ID; it should match a line in `backend/logs/audit.jsonl`.
 Stop the backend to see the network error message.
 
-If the backend sets `API_TOKENS`, paste a token into the token field (kept only in the page, never
-stored). A missing or wrong token shows "Authentication required"; asking for a role above the
-token's maximum shows "Forbidden.". Without `API_TOKENS`, the chosen role is trusted (demo only).
+## Sign-in
+
+On load the page asks the backend `GET /me`:
+
+- **No `API_TOKENS` on the server:** demo mode. No login screen; the role you pick is trusted.
+- **`API_TOKENS` set:** a sign-in screen appears. Enter the API address and an access token. The
+  page checks it with `/me`, shows "Signed in as <name>", and only offers roles up to that token's
+  maximum. **Sign out** clears it.
+- The token is kept in `sessionStorage` (this tab only; gone when the tab closes) so a reload
+  stays signed in. A saved token that no longer works returns you to the sign-in screen.
+
+Sign-in test steps (start the backend with
+`API_TOKENS="alice:alice-token-0123456789:staff,root:root-token-0123456789abc:admin"`):
+
+| Do this | Expect |
+| --- | --- |
+| Open the page | Sign-in screen |
+| Sign in with a wrong token | "That token was not accepted." |
+| Sign in as `alice` | "Signed in as alice", roles guest and staff only |
+| Ask staff / holiday | `doc-001`, `doc-003` |
+| Reload the page | Still signed in |
+| Sign out | Back to sign-in; reload stays signed out |
+| Sign in as `root` | Roles guest, staff and admin |
+
+Tokens in the page are readable by any script on it, which is why the page sets a strict
+Content-Security-Policy and never inserts API text as HTML. This is access-token sign-in, not
+username/password; a real identity provider would replace `/me` and the token field.

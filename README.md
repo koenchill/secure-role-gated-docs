@@ -36,18 +36,23 @@ Example: asking "holiday" as a guest returns one document; as staff it returns t
 
 ## The frontend (`frontend/`)
 
-A simple web page: pick a role, type a question, see the answer, the cited documents and a request
-ID that matches the audit log. It has one-click example questions and shows clear messages for
-refused requests, bad input, a wrong token, or a server that is down.
+A simple web page. If the server has sign-in turned on, you first see a sign-in screen where you
+enter an access token; the page then shows who you are and offers only the roles you may use.
+Then pick a role, type a question, and see the answer, the cited documents and a request ID that
+matches the audit log. It has one-click example questions and shows clear messages for refused
+requests, bad input, a wrong or expired token, or a server that is down.
 
 No build step, no install. See [`frontend/README.md`](frontend/README.md) for how to open it and a
 checklist for manual testing.
 
 ## The contract (what the backend promises)
 
-Two endpoints:
+Endpoints:
 
 - `GET /health` replies `{"status": "ok"}` when the service is up.
+- `GET /me` tells the page who is signed in: `auth_required`, `principal` (the token's name) and
+  `max_role`. With sign-in on, a missing or wrong token gets 401. With sign-in off, it says
+  `auth_required: false`.
 - `POST /ask` takes `user_id`, `role` and `question` and returns:
 
 | Result | Meaning |
@@ -126,7 +131,8 @@ This is a starter, not a finished product. Known limits:
 - Secret hiding looks for known patterns (SSNs, common key formats, labeled secrets). Other secret
   shapes can slip through.
 - Tokens are static: no expiry, no user management.
-- The audit log is a local file with no rotation. Watch for 503 errors if the disk fills up.
+- The audit log is a local file with no rotation. Several server workers can safely share it
+  (tested with 4 workers and 600 simultaneous requests). Watch for 503 errors if the disk fills up.
 - Run behind HTTPS and a reverse proxy that limits request size and rate.
 
 More detail is in [`SECURITY.md`](SECURITY.md).

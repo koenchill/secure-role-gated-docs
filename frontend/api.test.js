@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { ask, formatErrors } from "./api.js";
+import {
+  ask,
+  clearSession,
+  formatErrors,
+  getMe,
+  loadSession,
+  rolesUpTo,
+  saveSession,
+} from "./api.js";
 
 const payload = { user_id: "u", role: "guest", question: "holiday" };
 
@@ -91,6 +99,45 @@ test("fetch rejection -> network", async () => {
     throw new TypeError("Failed to fetch");
   });
   assert.equal(r.kind, "network");
+});
+
+test("getMe: ok with token, demo mode, 401, network, bad body", async () => {
+  const f = fakeFetch(200, { auth_required: true, principal: "alice", max_role: "staff" });
+  const ok = await getMe("http://h/", "tok", f.impl);
+  assert.deepEqual(ok, { kind: "ok", authRequired: true, principal: "alice", maxRole: "staff" });
+  assert.equal(f.calls[0].url, "http://h/me");
+  assert.equal(f.calls[0].init.headers.authorization, "Bearer tok");
+
+  const demo = fakeFetch(200, { auth_required: false, principal: null, max_role: "admin" });
+  assert.equal((await getMe("http://h", "", demo.impl)).authRequired, false);
+  assert.equal("authorization" in demo.calls[0].init.headers, false);
+
+  assert.equal((await getMe("http://h", "", fakeFetch(401, {}).impl)).kind, "unauthorized");
+  assert.equal((await getMe("http://h", "", async () => { throw new TypeError("x"); })).kind, "network");
+  assert.equal((await getMe("http://h", "", fakeFetch(200, { max_role: "root" }).impl)).kind, "error");
+});
+
+test("rolesUpTo limits the role list", () => {
+  assert.deepEqual(rolesUpTo("guest"), ["guest"]);
+  assert.deepEqual(rolesUpTo("staff"), ["guest", "staff"]);
+  assert.deepEqual(rolesUpTo("admin"), ["guest", "staff", "admin"]);
+  assert.deepEqual(rolesUpTo("bogus"), ["guest"]);
+});
+
+test("session save/load/clear with injectable storage; ignores junk", () => {
+  const data = new Map();
+  const storage = {
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => data.set(k, v),
+    removeItem: (k) => data.delete(k),
+  };
+  assert.equal(loadSession(storage), null);
+  saveSession({ baseUrl: "http://h", token: "t", principal: "ignored" }, storage);
+  assert.deepEqual(loadSession(storage), { baseUrl: "http://h", token: "t" });
+  clearSession(storage);
+  assert.equal(loadSession(storage), null);
+  data.set("srgd.session", "{not json");
+  assert.equal(loadSession(storage), null);
 });
 
 test("formatErrors tolerates missing input", () => {

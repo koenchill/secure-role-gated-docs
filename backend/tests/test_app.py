@@ -343,6 +343,24 @@ def test_auth_token_caps_role_and_audit_names_principal(auth_client, audit_path)
     assert "alice-token" not in raw and "root-token" not in raw
 
 
+def test_me_reports_principal_and_max_role(auth_client, audit_path):
+    assert auth_client.get("/me", headers=ALICE).json() == {
+        "auth_required": True,
+        "principal": "alice",
+        "max_role": "staff",
+    }
+    assert auth_client.get("/me", headers=ROOT_TOKEN).json()["max_role"] == "admin"
+    bad = auth_client.get("/me")
+    assert bad.status_code == 401 and bad.json() == {"detail": "Authentication required."}
+    assert [x["outcome"] for x in audit_lines(audit_path)] == ["unauthorized"]  # only failures
+
+
+def test_me_in_demo_mode_needs_no_token(client, audit_path):
+    r = client.get("/me")
+    assert r.json() == {"auth_required": False, "principal": None, "max_role": "admin"}
+    assert not audit_path.exists()
+
+
 def test_health_and_ready_need_no_token(auth_client):
     assert auth_client.get("/health").status_code == 200
     assert auth_client.get("/ready").status_code == 200
@@ -431,6 +449,32 @@ def test_audit_appends_across_instances(tmp_path):
     for _ in range(2):  # two writers, as with multiple workers
         AuditLog(path).write(request_id="r", role="guest", outcome="ok", result_count=1)
     assert len(audit_lines(path)) == 2
+
+
+_WRITER = (
+    "import sys\n"
+    "from app.audit import AuditLog\n"
+    "log, tag, n = AuditLog(sys.argv[1]), sys.argv[2], int(sys.argv[3])\n"
+    "for i in range(n):\n"
+    "    log.write(request_id=f'{tag}-{i}', role='guest', outcome='ok', result_count=1)\n"
+)
+
+
+def test_audit_many_processes_one_file_no_lost_or_torn_lines(tmp_path):
+    import subprocess
+    import sys
+
+    path = tmp_path / "audit.jsonl"
+    workers, per_worker = 8, 150
+    procs = [
+        subprocess.Popen([sys.executable, "-c", _WRITER, str(path), f"p{w}", str(per_worker)])
+        for w in range(workers)
+    ]
+    assert all(p.wait(timeout=60) == 0 for p in procs)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    ids = [json.loads(line)["request_id"] for line in lines]  # every line is whole JSON
+    assert len(ids) == workers * per_worker
+    assert set(ids) == {f"p{w}-{i}" for w in range(workers) for i in range(per_worker)}
 
 
 def test_malformed_json_is_422(client):
