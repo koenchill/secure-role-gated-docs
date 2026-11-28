@@ -1,0 +1,100 @@
+# Secure Role-Gated Docs
+
+A small, fully deterministic FastAPI service that answers questions from four synthetic
+documents, gated by caller role, with redaction applied before indexing and an audit log.
+No network calls, no models, no real secrets.
+
+> **Demo only:** the caller supplies `role` in the request body. Add real authentication
+> before any non-local exposure. The service binds to `127.0.0.1` by default.
+
+## Architecture
+
+```
+Client ──HTTP/JSON──▶ API layer (main.py)
+                          │
+                          ├─▶ Policy layer (policy.py): blocked phrases, redaction, role rank
+                          ├─▶ Store layer  (store.py):  validated docs, search, excerpts
+                          └─▶ Audit        (audit.py):  one JSON line per handled /ask
+Data: data/docs.json (validated at startup)   Log: logs/audit.jsonl (created on first write)
+```
+
+`create_app(docs_path, audit_path)` injects paths, so tests and local runs stay isolated.
+Bad document data makes `create_app` raise, so the service refuses to start.
+
+## Quickstart
+
+Requires Python 3.11+.
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+pip install -e ".[dev]"
+uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000
+```
+
+Open <http://127.0.0.1:8000/docs> for Swagger UI. Run from the repo root. Override paths
+with the `DOCS_PATH` and `AUDIT_PATH` environment variables.
+
+## Test and lint
+
+```bash
+pytest
+ruff check .
+ruff format --check .
+```
+
+## API contract
+
+| Endpoint | Result |
+| --- | --- |
+| `GET /health` | `200 {"status": "ok"}` (not audited) |
+| `POST /ask` | see below |
+
+`POST /ask` body: `{"user_id": str (non-blank, <=64), "role": "guest|staff|admin", "question": str (<=500)}`
+
+- **200** `{"answer", "excerpts": [{"doc_id","title","excerpt"}], "cited_doc_ids": [...]}`:
+  up to 2 ranked, redacted excerpts. With no match, `answer` is `No matching documents found.`
+  and both lists are empty. The `X-Request-ID` response header matches the audit line.
+- **400** `{"detail": "Request cannot be processed."}`: blank question or blocked phrase.
+- **422** `{"detail": "Invalid request.", "errors": [{"field","type"}]}`: never echoes input.
+- **503** `{"detail": "Service temporarily unavailable."}`: audit write failed; no content returned.
+
+### Rules
+
+- Roles: `guest < staff < admin`. A caller sees docs at or below their role.
+- Title and body are redacted (SSNs, labeled API keys) before indexing; `[REDACTED]` is not searchable.
+- Whole-word, case-insensitive match; common filler words ignored.
+- Rank by number of distinct matching words, ties by document ID; max two results.
+- Excerpt: first matching body sentence (opening sentence for title-only matches), max 200 chars.
+- Audit line: UTC timestamp, request ID, role, outcome (`ok`, `no_match`, `blank`, `blocked`),
+  result count. No `user_id`, question, or answer. 422s are not audited.
+
+## Demo (about 5 minutes)
+
+```bash
+# Guest: only doc-001
+curl -s -X POST localhost:8000/ask -H "content-type: application/json" \
+  -d '{"user_id":"demo","role":"guest","question":"holiday"}'
+# Staff: doc-001 and doc-003
+curl -s -X POST localhost:8000/ask -H "content-type: application/json" \
+  -d '{"user_id":"demo","role":"staff","question":"holiday"}'
+# Admin: redacted excerpt
+curl -s -X POST localhost:8000/ask -H "content-type: application/json" \
+  -d '{"user_id":"demo","role":"admin","question":"ssn"}'
+# Matching audit events
+cat logs/audit.jsonl
+```
+
+## Contributing
+
+1. Fork, branch, `pip install -e ".[dev]"`.
+2. Keep changes deterministic (no network or model calls) and add tests in `tests/`.
+3. Run `ruff check .`, `ruff format .` and `pytest` before opening a PR; CI runs the same.
+
+## Deferred
+
+Frontend, LLM/embeddings, real authentication, containers/cloud, rate limiting, CORS, metrics.
+
+## License
+
+MIT

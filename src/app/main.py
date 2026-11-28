@@ -1,0 +1,87 @@
+"""App factory. Run: uvicorn app.main:create_app --factory --host 127.0.0.1"""
+
+import logging
+import os
+import uuid
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from .audit import AuditError, AuditLog
+from .policy import is_blocked, query_terms
+from .schemas import AskRequest, AskResponse, ErrorResponse, Excerpt
+from .store import DocStore
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+NO_MATCH = "No matching documents found."
+BAD_REQUEST = "Request cannot be processed."
+UNAVAILABLE = "Service temporarily unavailable."
+
+log = logging.getLogger("app")
+
+
+def create_app(
+    docs_path: Path | str | None = None, audit_path: Path | str | None = None
+) -> FastAPI:
+    docs_path = Path(docs_path or os.environ.get("DOCS_PATH") or REPO_ROOT / "data" / "docs.json")
+    audit_path = Path(
+        audit_path or os.environ.get("AUDIT_PATH") or REPO_ROOT / "logs" / "audit.jsonl"
+    )
+    store = DocStore.from_file(docs_path)  # fail fast on bad data
+    audit = AuditLog(audit_path)
+
+    app = FastAPI(title="Document Access & Redaction API", version="0.1.0")
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_handler(request: Request, exc: RequestValidationError):
+        # Field names and error types only; never echo submitted values.
+        errors = [
+            {"field": ".".join(str(p) for p in e["loc"][1:]) or "body", "type": e["type"]}
+            for e in exc.errors()
+        ]
+        return JSONResponse(
+            status_code=422, content={"detail": "Invalid request.", "errors": errors}
+        )
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post(
+        "/ask",
+        response_model=AskResponse,
+        responses={400: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+    )
+    def ask(body: AskRequest):
+        request_id = uuid.uuid4().hex
+        headers = {"X-Request-ID": request_id}
+        role = body.role.value
+        hits = []
+
+        if not body.question.strip():
+            outcome, status = "blank", 400
+        elif is_blocked(body.question):
+            outcome, status = "blocked", 400
+        else:
+            hits = store.search(query_terms(body.question), role)
+            outcome, status = ("ok" if hits else "no_match"), 200
+
+        try:
+            audit.write(request_id=request_id, role=role, outcome=outcome, result_count=len(hits))
+        except AuditError:
+            log.error("audit write failed for request %s", request_id)
+            return JSONResponse(status_code=503, content={"detail": UNAVAILABLE}, headers=headers)
+
+        if status == 400:
+            return JSONResponse(status_code=400, content={"detail": BAD_REQUEST}, headers=headers)
+
+        payload = AskResponse(
+            answer=f"Found {len(hits)} matching document(s)." if hits else NO_MATCH,
+            excerpts=[Excerpt(doc_id=h.doc.id, title=h.doc.title, excerpt=h.excerpt) for h in hits],
+            cited_doc_ids=[h.doc.id for h in hits],
+        )
+        return JSONResponse(content=payload.model_dump(), headers=headers)
+
+    return app

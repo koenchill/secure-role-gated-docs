@@ -1,0 +1,26 @@
+[
+  {
+    "id": "doc-001",
+    "title": "Holiday Schedule",
+    "role": "guest",
+    "body": "Our office closes on every public holiday. Notices are posted in the lobby each December."
+  },
+  {
+    "id": "doc-002",
+    "title": "Visitor Parking",
+    "role": "guest",
+    "body": "Visitors may park in the north lot. Check in at the front desk to receive a pass."
+  },
+  {
+    "id": "doc-003",
+    "title": "Staff Leave Policy",
+    "role": "staff",
+    "body": "Staff accrue leave each month and may request a holiday through the HR portal. Managers approve requests within five days."
+  },
+  {
+    "id": "doc-004",
+    "title": "Payroll Procedures",
+    "role": "admin",
+    "body": "Payroll runs on the 15th of each month. Test employee SSN: 123-45-6789. API key: sk_test_FAKE1234567890abcdef. Contact finance for corrections."
+  }
+]
